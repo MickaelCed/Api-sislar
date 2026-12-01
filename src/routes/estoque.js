@@ -17,17 +17,33 @@ const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 router.get("/itens", asyncHandler(async (_req, res) => {
   const rows = await prisma.$queryRaw`
     SELECT p.id, p.nome, p.categoria::text AS categoria, p.unidade, p.ativo,
-           coalesce(sum(l.saldo), 0)::float8 AS saldo,
-           coalesce(min(e.quantidade_minima), 0)::float8 AS quantidade_minima,
+           coalesce((SELECT sum(l.saldo) FROM grupo2.lote_estoque l WHERE l.produto_id = p.id), 0)::float8 AS saldo,
+           coalesce((SELECT min(e.quantidade_minima) FROM grupo2.produto_local_estoque e WHERE e.produto_id = p.id), 0)::float8 AS quantidade_minima,
+           (SELECT la.nome FROM grupo2.produto_local_estoque e
+              JOIN grupo2.local_armazenamento la ON la.id = e.local_id
+             WHERE e.produto_id = p.id ORDER BY la.nome LIMIT 1) AS local_nome,
+           coalesce((
+             SELECT json_agg(json_build_object(
+               'id', lote.id,
+               'codigo', lote.codigo,
+               'validade', to_char(lote.validade, 'YYYY-MM-DD'),
+               'saldo', lote.saldo::float8,
+               'fornecedor', lote.fornecedor,
+               'localId', lote.local_id
+             ) ORDER BY lote.validade NULLS LAST, lote.codigo)
+             FROM grupo2.lote_estoque lote
+             WHERE lote.produto_id = p.id
+           ), '[]'::json) AS lotes,
            exists (SELECT 1 FROM grupo2.estoque_abaixo_minimo v WHERE v.produto_id = p.id) AS abaixo_do_minimo
     FROM grupo2.produto p
-    LEFT JOIN grupo2.produto_local_estoque e ON e.produto_id = p.id
-    LEFT JOIN grupo2.lote_estoque l ON l.produto_id = p.id
-    GROUP BY p.id
     ORDER BY p.nome
   `;
   res.json({
-    data: rows.map((row) => present({ ...row, below_min: row.abaixo_do_minimo })),
+    data: rows.map((row) => present({
+      ...row,
+      lotes: Array.isArray(row.lotes) ? row.lotes : JSON.parse(row.lotes || "[]"),
+      below_min: row.abaixo_do_minimo,
+    })),
   });
 }));
 
