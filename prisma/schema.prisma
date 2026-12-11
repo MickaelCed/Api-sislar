@@ -112,16 +112,40 @@ model documents {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model emergencies {
-  id          String    @id @default(dbgenerated("(gen_random_uuid())::text"))
-  patient_id  String?
-  kind        String
-  description String
-  status      String
-  opened_at   DateTime  @default(now()) @db.Timestamptz(6)
-  opened_by   String
-  closed_at   DateTime? @db.Timestamptz(6)
-  users       users     @relation(fields: [opened_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  patients    patients? @relation(fields: [patient_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                 String            @id @default(dbgenerated("(gen_random_uuid())::text"))
+  patient_id         String?
+  type               String
+  severity           String
+  location           String
+  description        String
+  status             String            @default("aberta")
+  triggered_by_id    String
+  triggered_at       DateTime          @default(now()) @db.Timestamptz(6)
+  responsible_id     String?
+  destination        String?
+  outcome            String?
+  closure_summary    String?
+  closed_at          DateTime?         @db.Timestamptz(6)
+  created_at         DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime          @default(now()) @db.Timestamptz(6)
+  emergency_events   emergency_events[]
+  patients           patients?         @relation(fields: [patient_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users_triggered_by users             @relation("emergencies_triggered_by_idTousers", fields: [triggered_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users_responsible  users?            @relation("emergencies_responsible_idTousers", fields: [responsible_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model emergency_events {
+  id           String      @id @default(dbgenerated("(gen_random_uuid())::text"))
+  emergency_id String
+  type         String
+  description  String
+  actor_id     String
+  occurred_at  DateTime    @default(now()) @db.Timestamptz(6)
+  metadata     Json?
+  emergencies  emergencies @relation(fields: [emergency_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users        users       @relation("emergency_events_actor_idTousers", fields: [actor_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([emergency_id, occurred_at(sort: Desc)], map: "emergency_events_emergency_occurred_at")
 }
 
 model evolution_corrections {
@@ -550,7 +574,9 @@ model users {
   care_plans                                        care_plans[]
   documents_documents_archived_by_idTousers         documents[]                 @relation("documents_archived_by_idTousers")
   documents_documents_author_idTousers              documents[]                 @relation("documents_author_idTousers")
-  emergencies                                       emergencies[]
+  emergencies_emergencies_triggered_by_idTousers     emergencies[]               @relation("emergencies_triggered_by_idTousers")
+  emergencies_emergencies_responsible_idTousers      emergencies[]               @relation("emergencies_responsible_idTousers")
+  emergency_events_emergency_events_actor_idTousers emergency_events[]          @relation("emergency_events_actor_idTousers")
   evolution_corrections                             evolution_corrections[]
   evolutions                                        evolutions[]
   import_jobs                                       import_jobs[]
@@ -568,39 +594,47 @@ model users {
   pop_versions                                      pop_versions[]
   pops                                              pops[]
   user_profiles                                     user_profiles[]
+  visit_history                                     visit_history[]
   visits                                            visits[]
   vitals                                            vitals[]
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model visitors {
-  id         String   @id @default(dbgenerated("(gen_random_uuid())::text"))
-  name       String
-  phone      String
-  email      String?
-  document   String?
-  created_at DateTime @default(now()) @db.Timestamptz(6)
-  visits     visits[]
+model visits {
+  id             String          @id @default(dbgenerated("(gen_random_uuid())::text"))
+  patient_id     String
+  visit_type     String
+  visitor_name   String
+  relation       String
+  document       String?
+  phone          String?
+  companions     Int             @default(0)
+  status         String
+  visit_start_at DateTime        @db.Timestamptz(6)
+  visit_end_at   DateTime        @db.Timestamptz(6)
+  check_in_at    DateTime?       @db.Timestamptz(6)
+  check_out_at   DateTime?       @db.Timestamptz(6)
+  notes          String?
+  cancel_reason String?
+  created_by     String
+  created_at     DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime        @updatedAt @db.Timestamptz(6)
+  patients       patients        @relation(fields: [patient_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users          users           @relation(fields: [created_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  visit_history  visit_history[]
 }
 
-model visits {
-  id            String    @id @default(dbgenerated("(gen_random_uuid())::text"))
-  patient_id    String?
-  visitor_id    String?
-  visit_type    String    @default("individual")
-  visitor_name  String
-  relation      String?
-  document      String?
-  status        String
-  scheduled_at  DateTime? @db.Timestamptz(6)
-  people_count  Int       @default(1)
-  arrived_at    DateTime? @db.Timestamptz(6)
-  left_at       DateTime? @db.Timestamptz(6)
-  registered_by String
-  notes         String?
-  patients      patients? @relation(fields: [patient_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  visitors      visitors? @relation(fields: [visitor_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  users         users     @relation(fields: [registered_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+model visit_history {
+  id         String   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  visit_id   String
+  actor_id   String
+  action     String
+  details    Json?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  visits     visits   @relation(fields: [visit_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      users    @relation(fields: [actor_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([visit_id, created_at(sort: Desc)], map: "visit_history_visit_created_at")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

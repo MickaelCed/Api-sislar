@@ -413,52 +413,85 @@ CREATE TABLE agenda_events (
   CHECK (ends_at > starts_at)
 );
 
-CREATE TABLE visitors (
+CREATE TABLE visits (
   id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
-  name text NOT NULL,
-  phone text NOT NULL,
-  email text,
-  document text,
+  patient_id text NOT NULL REFERENCES patients(id),
+  visitor_name varchar(120) NOT NULL,
+  relation varchar(40) NOT NULL CHECK (relation IN (
+    'Filho(a)', 'Neto(a)', 'Cônjuge', 'Irmão(ã)',
+    'Sobrinho(a)', 'Amigo(a)', 'Representante legal', 'Outro'
+  )),
+  document varchar(40),
+  phone varchar(30),
+  companions smallint NOT NULL DEFAULT 0 CHECK (companions BETWEEN 0 AND 3),
+  visit_type varchar(10) NOT NULL CHECK (visit_type IN ('agendada', 'avulsa')),
+  status varchar(20) NOT NULL CHECK (status IN (
+    'agendada', 'presente', 'realizada', 'cancelada', 'nao_compareceu'
+  )),
+  visit_start_at timestamptz NOT NULL,
+  visit_end_at timestamptz NOT NULL,
+  check_in_at timestamptz,
+  check_out_at timestamptz,
+  notes varchar(500),
+  cancel_reason varchar(500),
+  created_by text NOT NULL REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT visits_visitor_name_length CHECK (length(trim(visitor_name)) BETWEEN 3 AND 120),
+  CONSTRAINT visits_time_order CHECK (visit_end_at > visit_start_at),
+  CONSTRAINT visits_check_in_required CHECK (status NOT IN ('presente', 'realizada') OR check_in_at IS NOT NULL),
+  CONSTRAINT visits_check_out_required CHECK (status <> 'realizada' OR check_out_at IS NOT NULL),
+  CONSTRAINT visits_check_out_after_check_in CHECK (check_out_at IS NULL OR check_in_at IS NOT NULL)
+);
+
+CREATE TABLE visit_history (
+  id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  visit_id text NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
+  actor_id text NOT NULL REFERENCES users(id),
+  action text NOT NULL,
+  details jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE visits (
-  id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
-  patient_id text REFERENCES patients(id),
-  visitor_id text REFERENCES visitors(id),
-  visit_type text NOT NULL DEFAULT 'individual',
-  visitor_name text NOT NULL,
-  relation text,
-  document text,
-  status text NOT NULL,
-  scheduled_at timestamptz,
-  people_count integer NOT NULL DEFAULT 1,
-  arrived_at timestamptz,
-  left_at timestamptz,
-  registered_by text NOT NULL REFERENCES users(id),
-  notes text,
-  CONSTRAINT visits_people_count_positive CHECK (people_count >= 1),
-  CONSTRAINT visits_visit_type_patient CHECK (
-    (visit_type = 'individual' AND patient_id IS NOT NULL)
-    OR (visit_type = 'geral' AND patient_id IS NULL)
-  ),
-  CONSTRAINT visits_status_allowed CHECK (
-    status IN ('pendente', 'aprovada', 'recusada', 'cancelada', 'em_andamento', 'realizada')
-  ),
-  CONSTRAINT visits_left_requires_arrival
-    CHECK (left_at IS NULL OR (arrived_at IS NOT NULL AND left_at >= arrived_at))
-);
+CREATE INDEX visit_history_visit_created_at
+  ON visit_history (visit_id, created_at DESC);
 
 CREATE TABLE emergencies (
   id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
   patient_id text REFERENCES patients(id),
-  kind text NOT NULL,
+  type text NOT NULL,
+  severity text NOT NULL CHECK (severity IN ('critica', 'alta', 'moderada')),
+  location text NOT NULL,
   description text NOT NULL,
-  status text NOT NULL CHECK (status IN ('aberta', 'em_atendimento', 'encerrada')),
-  opened_at timestamptz NOT NULL DEFAULT now(),
-  opened_by text NOT NULL REFERENCES users(id),
-  closed_at timestamptz
+  status text NOT NULL DEFAULT 'aberta'
+    CHECK (status IN ('aberta', 'em_atendimento', 'encaminhada', 'resolvida')),
+  triggered_by_id text NOT NULL REFERENCES users(id),
+  triggered_at timestamptz NOT NULL DEFAULT now(),
+  responsible_id text REFERENCES users(id),
+  destination text,
+  outcome text,
+  closure_summary text,
+  closed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT emergencies_closed_fields CHECK (
+    (status = 'resolvida' AND closed_at IS NOT NULL AND outcome IS NOT NULL AND closure_summary IS NOT NULL)
+    OR (status <> 'resolvida' AND closed_at IS NULL)
+  )
 );
+
+CREATE TABLE emergency_events (
+  id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  emergency_id text NOT NULL REFERENCES emergencies(id) ON DELETE CASCADE,
+  type text NOT NULL,
+  description text NOT NULL,
+  actor_id text NOT NULL REFERENCES users(id),
+  occurred_at timestamptz NOT NULL DEFAULT now(),
+  metadata jsonb
+);
+
+CREATE INDEX emergency_events_emergency_occurred_at
+  ON emergency_events (emergency_id, occurred_at DESC);
 
 CREATE TABLE appointments (
   id text PRIMARY KEY DEFAULT gen_random_uuid()::text,

@@ -1072,118 +1072,138 @@ export const openapi = {
         status: 201,
         body: {
           type: "object",
-          required: ["patientId", "visitorName", "relation"],
+          required: ["patientId", "visitorName", "relation", "visitType", "visitStartAt", "visitEndAt"],
           properties: {
             patientId: ident,
             visitorName: { type: "string", minLength: 3, maxLength: 120 },
-            relation: { type: "string", minLength: 2, maxLength: 40 },
-            document: { type: "string", maxLength: 40 },
-            arrivedAt: { type: "string", format: "date-time" },
-            notes: { type: "string", maxLength: 500 },
-          },
-        },
-      }),
-    },
-    "/api/visitas/visitantes": {
-      get: op("Operação", "Listar visitantes", "visitantes.manage", {
-        query: [...pageQuery, queryParam("q", { type: "string", maxLength: 80 })],
-        schema: list,
-      }),
-      post: op("Operação", "Cadastrar visitante", "visitantes.manage", {
-        status: 201,
-        body: {
-          type: "object",
-          required: ["name", "phone"],
-          properties: {
-            name: { type: "string", minLength: 3, maxLength: 120 },
-            phone: { type: "string", minLength: 7, maxLength: 30 },
-            email: { type: "string", format: "email", maxLength: 160, nullable: true },
+            relation: {
+              type: "string",
+              enum: ["Filho(a)", "Neto(a)", "Cônjuge", "Irmão(ã)", "Sobrinho(a)", "Amigo(a)", "Representante legal", "Outro"],
+            },
             document: { type: "string", maxLength: 40, nullable: true },
-          },
-        },
-      }),
-    },
-    "/api/visitas/agendamentos": {
-      get: op("Operação", "Listar agendamentos de visita", "visitantes.manage", {
-        query: pageQuery,
-        schema: list,
-      }),
-      post: op("Operação", "Agendar visita para idoso", "visitantes.manage", {
-        status: 201,
-        missing: true,
-        body: {
-          type: "object",
-          required: ["visitType", "visitorId", "patientId", "scheduledAt", "peopleCount"],
-          properties: {
-            visitType: { type: "string", enum: ["individual"] },
-            visitorId: { type: "string", format: "uuid" },
-            patientId: ident,
-            scheduledAt: { type: "string", format: "date-time" },
-            peopleCount: { type: "integer", minimum: 1 },
+            phone: { type: "string", maxLength: 30, nullable: true },
+            companions: { type: "integer", minimum: 0, maximum: 3, default: 0 },
+            visitType: { type: "string", enum: ["agendada", "avulsa"] },
+            visitStartAt: { type: "string", format: "date-time" },
+            visitEndAt: { type: "string", format: "date-time" },
             notes: { type: "string", maxLength: 500, nullable: true },
           },
         },
       }),
     },
-    "/api/visitas/agendamentos/{id}/aprovar": {
-      patch: op("Operação", "Aprovar agendamento", "visitantes.manage", {
-        params: [pathParam("id")],
-        conflict: true,
-        missing: true,
-      }),
+    "/api/visitas/{id}/historico": {
+      get: op("Operação", "Consultar histórico da visita", "modulo.visitas", { params: [pathParam("id")], missing: true, schema: list }),
     },
-    "/api/visitas/agendamentos/{id}/recusar": {
-      patch: op("Operação", "Recusar agendamento", "visitantes.manage", {
-        params: [pathParam("id")],
-        conflict: true,
-        missing: true,
-      }),
+    "/api/visitas/{id}/check-in": {
+      patch: op("Operação", "Registrar entrada do visitante", "modulo.visitas", { params: [pathParam("id")], conflict: true, missing: true }),
     },
-    "/api/visitas/agendamentos/{id}/cancelar": {
-      patch: op("Operação", "Cancelar agendamento pendente", "visitantes.manage", {
-        params: [pathParam("id")],
-        conflict: true,
-        missing: true,
-      }),
+    "/api/visitas/{id}/check-out": {
+      patch: op("Operação", "Registrar saída do visitante", "modulo.visitas", { params: [pathParam("id")], conflict: true, missing: true }),
     },
-    "/api/visitas/gerais": {
-      post: op("Operação", "Registrar visita geral sem idoso", "visitantes.manage", {
-        status: 201,
-        missing: true,
+    "/api/visitas/{id}/reschedule": {
+      patch: op("Operação", "Reagendar visita", "modulo.visitas", {
+        params: [pathParam("id")], conflict: true, missing: true,
         body: {
           type: "object",
-          required: ["visitorId"],
+          required: ["visitStartAt", "visitEndAt"],
           properties: {
-            visitorId: { type: "string", format: "uuid" },
-            peopleCount: { type: "integer", minimum: 1, default: 1 },
-            notes: { type: "string", maxLength: 500, nullable: true },
+            visitStartAt: { type: "string", format: "date-time" },
+            visitEndAt: { type: "string", format: "date-time" },
           },
         },
       }),
     },
-    "/api/visitas/{id}/saida": {
-      patch: op("Operação", "Registrar saída da visita", "modulo.visitas", { params: [pathParam("id")], conflict: true, missing: true }),
+    "/api/visitas/{id}/cancel": {
+      patch: op("Operação", "Cancelar visita", "modulo.visitas", {
+        params: [pathParam("id")], conflict: true, missing: true,
+        body: {
+          type: "object",
+          required: ["reason"],
+          properties: { reason: { type: "string", minLength: 2, maxLength: 500 } },
+        },
+      }),
+    },
+    "/api/visitas/{id}/no-show": {
+      patch: op("Operação", "Registrar não comparecimento", "modulo.visitas", {
+        params: [pathParam("id")], conflict: true, missing: true,
+        body: {
+          type: "object",
+          required: ["reason"],
+          properties: { reason: { type: "string", minLength: 2, maxLength: 500 } },
+        },
+      }),
     },
     "/api/emergencias": {
-      get: op("Operação", "Listar emergências", "modulo.emergencias", { schema: list }),
+      get: op("Operação", "Listar emergências", "modulo.emergencias", {
+        query: [
+          ...pageQuery,
+          queryParam("status", { type: "string", enum: ["aberta", "em_atendimento", "encaminhada", "resolvida"] }),
+          queryParam("severity", { type: "string", enum: ["critica", "alta", "moderada"] }),
+        ],
+        schema: list,
+      }),
       post: op("Operação", "Abrir emergência", "modulo.emergencias", {
         status: 201,
         body: {
           type: "object",
-          required: ["kind", "description"],
+          required: ["type", "severity", "location", "description"],
           properties: {
             patientId: { ...ident, nullable: true },
-            kind: { type: "string", minLength: 2, maxLength: 60 },
+            type: { type: "string", minLength: 2, maxLength: 80 },
+            severity: { type: "string", enum: ["critica", "alta", "moderada"] },
+            location: { type: "string", minLength: 2, maxLength: 160 },
             description: { type: "string", minLength: 10, maxLength: 2000 },
+            triggeredAt: { type: "string", format: "date-time" },
           },
         },
       }),
     },
-    "/api/emergencias/{id}": {
-      patch: op("Operação", "Atualizar emergência", "modulo.emergencias", {
+    "/api/emergencias/{id}/eventos": {
+      get: op("Operação", "Consultar linha do tempo da emergência", "modulo.emergencias", { params: [pathParam("id")], missing: true, schema: list }),
+      post: op("Operação", "Registrar ação na emergência", "modulo.emergencias", {
+        status: 201,
         params: [pathParam("id")],
+        missing: true,
         conflict: true,
-        body: { type: "object", required: ["status"], properties: { status: { type: "string", enum: ["aberta", "em_atendimento", "encerrada"] } } },
+        body: {
+          type: "object",
+          required: ["type", "description"],
+          properties: {
+            type: { type: "string", enum: ["conduta", "samu", "familia"] },
+            description: { type: "string", minLength: 2, maxLength: 2000 },
+            occurredAt: { type: "string", format: "date-time" },
+            metadata: { type: "object", additionalProperties: true },
+          },
+        },
+      }),
+    },
+    "/api/emergencias/{id}/assumir": {
+      patch: op("Operação", "Assumir atendimento da emergência", "modulo.emergencias", { params: [pathParam("id")], conflict: true, missing: true }),
+    },
+    "/api/emergencias/{id}/encaminhar": {
+      patch: op("Operação", "Encaminhar emergência", "modulo.emergencias", {
+        params: [pathParam("id")], conflict: true, missing: true,
+        body: {
+          type: "object",
+          required: ["destination", "description"],
+          properties: {
+            destination: { type: "string", minLength: 2, maxLength: 160 },
+            description: { type: "string", minLength: 2, maxLength: 2000 },
+          },
+        },
+      }),
+    },
+    "/api/emergencias/{id}/resolver": {
+      patch: op("Operação", "Resolver emergência", "modulo.emergencias", {
+        params: [pathParam("id")], conflict: true, missing: true,
+        body: {
+          type: "object",
+          required: ["outcome", "closureSummary"],
+          properties: {
+            outcome: { type: "string", minLength: 2, maxLength: 120 },
+            closureSummary: { type: "string", minLength: 2, maxLength: 2000 },
+          },
+        },
       }),
     },
     "/api/atendimentos": {

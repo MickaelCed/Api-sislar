@@ -139,52 +139,6 @@ router.post("/agenda", requirePerm("modulo.agenda"), validate(eventBody), asyncH
   res.status(201).json(present(row));
 }));
 
-router.get("/emergencias", requirePerm("modulo.emergencias"), asyncHandler(async (_req, res) => {
-  const rows = await prisma.emergencies.findMany({ orderBy: { opened_at: "desc" } });
-  res.json({ data: present(rows) });
-}));
-
-router.post(
-  "/emergencias",
-  requirePerm("modulo.emergencias"),
-  validate(z.object({
-    patientId: z.string().regex(/^[A-Za-z0-9_-]+$/).nullish(),
-    kind: z.string().trim().min(2).max(60),
-    description: z.string().trim().min(10).max(2000),
-  })),
-  asyncHandler(async (req, res) => {
-    const row = await prisma.emergencies.create({
-      data: {
-        patient_id: req.body.patientId ?? null,
-        kind: req.body.kind,
-        description: req.body.description,
-        status: "aberta",
-        opened_by: req.user.id,
-      },
-    });
-    res.status(201).json(present(row));
-  }),
-);
-
-router.patch(
-  "/emergencias/:id",
-  requirePerm("modulo.emergencias"),
-  validate(z.object({ status: z.enum(["aberta", "em_atendimento", "encerrada"]) })),
-  asyncHandler(async (req, res) => {
-    const current = await prisma.emergencies.findUnique({ where: { id: req.params.id } });
-    if (!current) notFound();
-    if (current.status === "encerrada") throw new HttpError(409, "Emergência já encerrada.");
-    const row = await prisma.emergencies.update({
-      where: { id: current.id },
-      data: {
-        status: req.body.status,
-        closed_at: req.body.status === "encerrada" ? new Date() : current.closed_at,
-      },
-    });
-    res.json(present(row));
-  }),
-);
-
 router.get("/atendimentos", asyncHandler(async (req, res) => {
   const allowed = [];
   if (req.user.permissions.includes("modulo.fisioterapia")) allowed.push("fisioterapia");

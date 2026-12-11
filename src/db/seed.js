@@ -386,18 +386,51 @@ export async function seed() {
         status: "agendado",
       },
     });
-    await tx.visits.create({
-      data: { id: "vs01", patient_id: "p01", visitor_name: "Renato Ferreira", relation: "Filho", status: "em_andamento", arrived_at: atDays(1, 14, 10), registered_by: "s09" },
+    const visit = await tx.visits.create({
+      data: {
+        id: "vs01",
+        patient_id: "p01",
+        visitor_name: "Renato Ferreira",
+        relation: "Filho(a)",
+        phone: "11999990001",
+        companions: 1,
+        visit_type: "avulsa",
+        status: "presente",
+        visit_start_at: atDays(1, 14, 10),
+        visit_end_at: atDays(1, 15, 10),
+        check_in_at: atDays(1, 14, 10),
+        created_by: "s09",
+      },
     });
-    await tx.emergencies.create({
+    await tx.visit_history.create({
+      data: {
+        visit_id: visit.id,
+        actor_id: "s09",
+        action: "checked_in",
+        details: { statusNovo: "presente", visitType: "avulsa" },
+      },
+    });
+    const emergency = await tx.emergencies.create({
       data: {
         id: "em01",
         patient_id: "p10",
-        kind: "mal_estar",
+        type: "mal_estar",
+        severity: "moderada",
+        location: "Refeitório",
         description: "Mal-estar referido no refeitório. Equipe acionada.",
         status: "aberta",
-        opened_by: "s09",
-        opened_at: atDays(0, 11, 40),
+        triggered_by_id: "s09",
+        triggered_at: atDays(0, 11, 40),
+      },
+    });
+    await tx.emergency_events.create({
+      data: {
+        emergency_id: emergency.id,
+        type: "acionamento",
+        description: emergency.description,
+        actor_id: "s09",
+        occurred_at: emergency.triggered_at,
+        metadata: { severity: emergency.severity, location: emergency.location },
       },
     });
     await tx.appointments.create({

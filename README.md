@@ -15,7 +15,7 @@ O núcleo usa Prisma (`sql/schema.sql`), a migração do Grupo 1 usa `sql/migrac
 
 Banco local: `postgres://sislar:sislar@localhost:5432/sislar`
 
-Para atualizar um banco existente sem apagá-lo, aplique os scripts SQL nesta ordem, com `psql -v ON_ERROR_STOP=1 -f <arquivo>`: `sql/upgrade_grupo1_idosos.sql`, `sql/upgrade_grupo1_clinico.sql`, `sql/upgrade_grupo1_pae.sql`, `sql/migracao.sql`, `sql/upgrade_visitantes.sql`, `sql/upgrade_visitas.sql`. Faça isso antes de subir a API nova. Em produção, faça backup e use o processo de implantação da instituição.
+Para atualizar um banco existente sem apagá-lo, aplique os scripts SQL nesta ordem, com `psql -v ON_ERROR_STOP=1 -f <arquivo>`: `sql/upgrade_grupo1_idosos.sql`, `sql/upgrade_grupo1_clinico.sql`, `sql/upgrade_grupo1_pae.sql`, `sql/migracao.sql`, `sql/upgrade_visitantes.sql`, `sql/upgrade_visitas.sql`, `sql/upgrade_emergencias.sql`. Faça isso antes de subir a API nova. Em produção, faça backup e use o processo de implantação da instituição.
 
 Senha dos usuários de demonstração: `Sislar@2026`
 
@@ -41,7 +41,8 @@ Exemplos: `marta.lima@lardoirmaovelho.example` (administração), `carla.nunes@l
 - Farmácia: `/api/farmacia/medicamentos`, `/prescricoes`, `/administracoes`, `/dispensacoes`
 - Estoque: `/api/estoque/itens`, `/movimentacoes`, `/inventarios`
 - Temperatura: `/api/temperatura/equipamentos`, `/leituras`, `/alertas` (`/reconhecer`, `/resolver`)
-- `GET /api/dashboard`, `/api/notificacoes`, `/api/funcionarios`, `/api/agenda`, `/api/visitas`, `GET|POST /api/visitas/visitantes`, `GET|POST /api/visitas/agendamentos` (aprovar, recusar ou cancelar em `/api/visitas/agendamentos/:id/...`), `POST /api/visitas/gerais`, `/api/emergencias`, `/api/atendimentos`
+- `GET|POST /api/visitas`, ações em `/api/visitas/:id/check-in`, `/check-out`, `/reschedule`, `/no-show` e `/cancel`; histórico em `/api/visitas/:id/historico`
+- Emergências em `/api/emergencias`: abertura, atribuição, eventos, encaminhamento, resolução e linha do tempo
 - Relatórios em `/api/relatorios/ocupacao`, `/ocorrencias`, `/estoque`
 - Migração com prévia e conferência em `/api/importacoes` e documentos digitalizados em `/api/migracao/documentos`
 
