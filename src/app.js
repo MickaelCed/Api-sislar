@@ -9,6 +9,7 @@ import { openapi } from "./docs/openapi.js";
 import { asyncHandler } from "./middleware/async.js";
 import { errorHandler, notFound } from "./middleware/error.js";
 import authRouter from "./routes/auth.js";
+import emergenciasRouter from "./routes/emergencias.js";
 import estoqueRouter from "./routes/estoque.js";
 import farmaciaRouter from "./routes/farmacia.js";
 import migracaoRouter from "./routes/migracao.js";
@@ -21,6 +22,7 @@ import prontuariosRouter from "./routes/prontuarios.js";
 import quartosRouter from "./routes/quartos.js";
 import temperaturaRouter from "./routes/temperatura.js";
 import usuariosRouter from "./routes/usuarios.js";
+import visitasRouter from "./routes/visitas.js";
 
 export const app = express();
 
@@ -76,6 +78,8 @@ app.use("/api/pop", popRouter);
 app.use("/api/farmacia", farmaciaRouter);
 app.use("/api/estoque", estoqueRouter);
 app.use("/api/temperatura", temperaturaRouter);
+app.use("/api/visitas", visitasRouter);
+app.use("/api/emergencias", emergenciasRouter);
 app.use("/api", operacaoRouter);
 app.use("/api", grupo3Router);
 app.use(notFound);

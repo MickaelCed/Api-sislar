@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import request from "supertest";
 import { app } from "../src/app.js";
+import { prisma } from "../src/db/prisma.js";
 import { prepare, shutdown } from "./prepare.js";
 
 const password = "Sislar@2026";
@@ -37,7 +38,8 @@ describe("autenticação", () => {
     assert.equal(spec.status, 200);
     assert.equal(spec.body.openapi, "3.0.3");
     assert.equal(spec.body.paths["/api/auth/login"].post.summary, "Entrar");
-    assert.equal(spec.body.paths["/api/visitas/{id}/saida"].patch.summary, "Registrar saída da visita");
+    assert.equal(spec.body.paths["/api/visitas/{id}/check-out"].patch.summary, "Registrar saída do visitante");
+    assert.equal(spec.body.paths["/api/emergencias/{id}/eventos"].get.summary, "Consultar linha do tempo da emergência");
     assert.equal(docs.status, 200);
     assert.match(docs.headers["content-type"], /html/);
     assert.match(docs.text, /SISLAR API/);
@@ -95,6 +97,344 @@ describe("autenticação", () => {
     const response = await request(app).post("/api/auth/recuperar-senha").send({ email: "ausente@lardoirmaovelho.example" });
     assert.equal(response.status, 200);
     assert.equal(response.body.resetToken, undefined);
+  });
+});
+
+describe("visitas", () => {
+  it("lista visitas pela rota dedicada com autenticação", async () => {
+    const admin = await token("marta.lima@lardoirmaovelho.example");
+    const response = await request(app).get("/api/visitas").set(auth(admin));
+    assert.equal(response.status, 200);
+    assert.ok(Array.isArray(response.body.data));
+  });
+
+  it("remove as rotas do cadastro separado de visitantes", async () => {
+    const recepcao = await token("aline.barros@lardoirmaovelho.example");
+    const response = await request(app)
+      .get("/api/visitas/visitantes")
+      .set(auth(recepcao));
+    assert.equal(response.status, 404);
+  });
+
+  it("registra uma visita agendada com os campos confirmados pelo frontend", async () => {
+    const recepcao = await token("aline.barros@lardoirmaovelho.example");
+    const response = await request(app)
+      .post("/api/visitas")
+      .set(auth(recepcao))
+      .send({
+        patientId: "p01",
+        visitorName: "Visitante para Agendamento",
+        relation: "Filho(a)",
+        phone: "11988887777",
+        companions: 2,
+        visitType: "agendada",
+        visitStartAt: "2030-12-10T14:30:00-03:00",
+        visitEndAt: "2030-12-10T15:30:00-03:00",
+        notes: "Agendamento de teste",
+      });
+
+    assert.equal(response.status, 201);
+    assert.equal(response.body.visitType, "agendada");
+    assert.equal(response.body.status, "agendada");
+    assert.equal(response.body.patientId, "p01");
+    assert.equal(response.body.visitorName, "Visitante para Agendamento");
+    assert.equal(response.body.relation, "Filho(a)");
+    assert.equal(response.body.phone, "11988887777");
+    assert.equal(response.body.companions, 2);
+    assert.equal(response.body.notes, "Agendamento de teste");
+    assert.equal(response.body.checkInAt, null);
+    assert.equal(response.body.visitStartAt, "2030-12-10T17:30:00.000Z");
+    assert.equal(response.body.visitEndAt, "2030-12-10T18:30:00.000Z");
+
+    const list = await request(app).get("/api/visitas").set(auth(recepcao));
+    assert.equal(list.status, 200);
+    const listedVisit = list.body.data.find((visit) => visit.id === response.body.id);
+    assert.equal(listedVisit.visitorName, "Visitante para Agendamento");
+    assert.equal(listedVisit.patient.id, "p01");
+    assert.ok(listedVisit.patient.name);
+  });
+
+  it("valida o idoso, parentesco, horários e impede saída antes da entrada", async () => {
+    const recepcao = await token("aline.barros@lardoirmaovelho.example");
+    const missingPatient = await request(app)
+      .post("/api/visitas")
+      .set(auth(recepcao))
+      .send({
+        patientId: "idoso-inexistente",
+        visitorName: "Visitante para Validação",
+        relation: "Amigo(a)",
+        visitType: "agendada",
+        visitStartAt: "2030-12-10T14:30:00-03:00",
+        visitEndAt: "2030-12-10T15:30:00-03:00",
+      });
+    assert.equal(missingPatient.status, 404);
+
+    const invalidRelation = await request(app)
+      .post("/api/visitas")
+      .set(auth(recepcao))
+      .send({
+        patientId: "p01",
+        visitorName: "Visitante para Validação",
+        relation: "Amiga",
+        visitType: "agendada",
+        visitStartAt: "2030-12-10T14:30:00-03:00",
+        visitEndAt: "2030-12-10T15:30:00-03:00",
+      });
+    assert.equal(invalidRelation.status, 422);
+
+    const invalidTime = await request(app)
+      .post("/api/visitas")
+      .set(auth(recepcao))
+      .send({
+        patientId: "p01",
+        visitorName: "Visitante para Validação",
+        relation: "Amigo(a)",
+        visitType: "agendada",
+        visitStartAt: "2030-12-10T15:30:00Z",
+        visitEndAt: "2030-12-10T14:30:00Z",
+      });
+    assert.equal(invalidTime.status, 422);
+
+    const scheduled = await request(app)
+      .post("/api/visitas")
+      .set(auth(recepcao))
+      .send({
+        patientId: "p01",
+        visitorName: "Visitante para Check-in",
+        relation: "Amigo(a)",
+        visitType: "agendada",
+        visitStartAt: "2030-12-10T14:30:00-03:00",
+        visitEndAt: "2030-12-10T15:30:00-03:00",
+      });
+    assert.equal(scheduled.status, 201);
+
+    const earlyCheckout = await request(app)
+      .patch(`/api/visitas/${scheduled.body.id}/check-out`)
+      .set(auth(recepcao));
+    assert.equal(earlyCheckout.status, 409);
+
+    const checkedIn = await request(app)
+      .patch(`/api/visitas/${scheduled.body.id}/check-in`)
+      .set(auth(recepcao));
+    assert.equal(checkedIn.status, 200);
+    assert.equal(checkedIn.body.status, "presente");
+    assert.ok(checkedIn.body.checkInAt);
+
+    const checkedOut = await request(app)
+      .patch(`/api/visitas/${scheduled.body.id}/check-out`)
+      .set(auth(recepcao));
+    assert.equal(checkedOut.status, 200);
+    assert.equal(checkedOut.body.status, "realizada");
+    assert.ok(checkedOut.body.checkOutAt);
+    assert.equal(checkedOut.body.patient.id, "p01");
+    assert.equal(typeof checkedOut.body.patient.name, "string");
+
+    const history = await request(app)
+      .get(`/api/visitas/${scheduled.body.id}/historico`)
+      .set(auth(recepcao));
+    assert.deepEqual(history.body.data.map((event) => event.action), ["scheduled", "checked_in", "checked_out"]);
+    assert.equal(history.body.data[0].actor.id, "s09");
+  });
+
+  it("registra visita avulsa como presente e registra cancelamento e não comparecimento no histórico", async () => {
+    const recepcao = await token("aline.barros@lardoirmaovelho.example");
+    async function createVisit(visitType, visitorName) {
+      return request(app)
+        .post("/api/visitas")
+        .set(auth(recepcao))
+        .send({
+          patientId: "p01",
+          visitorName,
+          relation: "Outro",
+          visitType,
+          visitStartAt: "2030-12-10T14:30:00-03:00",
+          visitEndAt: "2030-12-10T15:30:00-03:00",
+        });
+    }
+
+    const walkIn = await createVisit("avulsa", "Visitante sem agendamento");
+    assert.equal(walkIn.status, 201);
+    assert.equal(walkIn.body.status, "presente");
+    assert.ok(walkIn.body.checkInAt);
+
+    const scheduledCancel = await createVisit("agendada", "Visitante que cancelou");
+    const rescheduled = await request(app)
+      .patch(`/api/visitas/${scheduledCancel.body.id}/reschedule`)
+      .set(auth(recepcao))
+      .send({
+        visitStartAt: "2030-12-11T14:30:00-03:00",
+        visitEndAt: "2030-12-11T15:30:00-03:00",
+      });
+    assert.equal(rescheduled.status, 200);
+    assert.equal(rescheduled.body.visitStartAt, "2030-12-11T17:30:00.000Z");
+    assert.equal(rescheduled.body.patient.id, "p01");
+
+    const cancelled = await request(app)
+      .patch(`/api/visitas/${scheduledCancel.body.id}/cancel`)
+      .set(auth(recepcao))
+      .send({ reason: "Solicitação do visitante" });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.status, "cancelada");
+    assert.equal(cancelled.body.cancelReason, "Solicitação do visitante");
+    assert.equal(cancelled.body.patient.id, "p01");
+
+    const missingCancelReason = await request(app)
+      .patch(`/api/visitas/${walkIn.body.id}/cancel`)
+      .set(auth(recepcao))
+      .send({});
+    assert.equal(missingCancelReason.status, 422);
+
+    const scheduledNoShow = await createVisit("agendada", "Visitante ausente");
+    const missingNoShowReason = await request(app)
+      .patch(`/api/visitas/${scheduledNoShow.body.id}/no-show`)
+      .set(auth(recepcao))
+      .send({});
+    assert.equal(missingNoShowReason.status, 422);
+
+    const noShow = await request(app)
+      .patch(`/api/visitas/${scheduledNoShow.body.id}/no-show`)
+      .set(auth(recepcao))
+      .send({ reason: "Visitante não chegou no horário." });
+    assert.equal(noShow.status, 200);
+    assert.equal(noShow.body.status, "nao_compareceu");
+
+    const history = await request(app)
+      .get(`/api/visitas/${scheduledNoShow.body.id}/historico`)
+      .set(auth(recepcao));
+    assert.deepEqual(history.body.data.map((event) => event.action), ["scheduled", "no_show"]);
+    assert.equal(history.body.data[1].details.reason, "Visitante não chegou no horário.");
+  });
+});
+
+describe("emergências", () => {
+  it("abre, acompanha, encaminha e resolve uma emergência com linha do tempo", async () => {
+    const recepcao = await token("aline.barros@lardoirmaovelho.example");
+    const created = await request(app)
+      .post("/api/emergencias")
+      .set(auth(recepcao))
+      .send({
+        patientId: "p10",
+        type: "queda",
+        severity: "alta",
+        location: "Refeitório",
+        description: "Idoso caiu próximo às mesas e relata dor no braço.",
+      });
+
+    assert.equal(created.status, 201);
+    assert.equal(created.body.patientId, "p10");
+    assert.equal(created.body.type, "queda");
+    assert.equal(created.body.status, "aberta");
+    assert.equal(created.body.triggeredById, "s09");
+    assert.equal(created.body.responsibleId, null);
+
+    const list = await request(app)
+      .get("/api/emergencias?status=aberta&severity=alta")
+      .set(auth(recepcao));
+    assert.equal(list.status, 200);
+    assert.ok(list.body.data.some((item) => item.id === created.body.id));
+
+    const assumed = await request(app)
+      .patch(`/api/emergencias/${created.body.id}/assumir`)
+      .set(auth(recepcao));
+    assert.equal(assumed.status, 200);
+    assert.equal(assumed.body.status, "em_atendimento");
+    assert.equal(assumed.body.responsibleId, "s09");
+
+    const event = await request(app)
+      .post(`/api/emergencias/${created.body.id}/eventos`)
+      .set(auth(recepcao))
+      .send({
+        type: "samu",
+        description: "SAMU acionado.",
+        metadata: { protocolo: "SAMU-TESTE" },
+      });
+    assert.equal(event.status, 201);
+    assert.equal(event.body.type, "samu");
+
+    const referred = await request(app)
+      .patch(`/api/emergencias/${created.body.id}/encaminhar`)
+      .set(auth(recepcao))
+      .send({ destination: "Hospital Central", description: "Encaminhado para avaliação." });
+    assert.equal(referred.status, 200);
+    assert.equal(referred.body.status, "encaminhada");
+    assert.equal(referred.body.destination, "Hospital Central");
+
+    const resolved = await request(app)
+      .patch(`/api/emergencias/${created.body.id}/resolver`)
+      .set(auth(recepcao))
+      .send({ outcome: "Estabilizado", closureSummary: "Avaliado e liberado pela equipe médica." });
+    assert.equal(resolved.status, 200);
+    assert.equal(resolved.body.status, "resolvida");
+    assert.equal(resolved.body.outcome, "Estabilizado");
+    assert.ok(resolved.body.closedAt);
+
+    const history = await request(app)
+      .get(`/api/emergencias/${created.body.id}/eventos`)
+      .set(auth(recepcao));
+    assert.equal(history.status, 200);
+    assert.deepEqual(history.body.data.map((item) => item.type), [
+      "acionamento",
+      "atendimento_assumido",
+      "samu",
+      "encaminhamento",
+      "encerramento",
+    ]);
+    assert.equal(history.body.data[2].metadata.protocolo, "SAMU-TESTE");
+    assert.equal(history.body.data[0].actor.id, "s09");
+  });
+
+  it("valida severidade, paciente e transições de estado", async () => {
+    const recepcao = await token("aline.barros@lardoirmaovelho.example");
+    const invalid = await request(app)
+      .post("/api/emergencias")
+      .set(auth(recepcao))
+      .send({
+        patientId: "p10",
+        type: "queda",
+        severity: "baixa",
+        location: "Quarto",
+        description: "Queda com descrição longa o bastante.",
+      });
+    assert.equal(invalid.status, 422);
+
+    const missingPatient = await request(app)
+      .post("/api/emergencias")
+      .set(auth(recepcao))
+      .send({
+        patientId: "idoso-inexistente",
+        type: "queda",
+        severity: "moderada",
+        location: "Quarto",
+        description: "Queda com descrição longa o bastante.",
+      });
+    assert.equal(missingPatient.status, 404);
+
+    const created = await request(app)
+      .post("/api/emergencias")
+      .set(auth(recepcao))
+      .send({
+        patientId: "p10",
+        type: "falta_de_ar",
+        severity: "critica",
+        location: "Quarto 10",
+        description: "Dificuldade respiratória observada pela equipe.",
+      });
+    assert.equal(created.status, 201);
+
+    const prematureResolution = await request(app)
+      .patch(`/api/emergencias/${created.body.id}/resolver`)
+      .set(auth(recepcao))
+      .send({ outcome: "Estabilizado", closureSummary: "Atendimento concluído." });
+    assert.equal(prematureResolution.status, 409);
+
+    const assumed = await request(app)
+      .patch(`/api/emergencias/${created.body.id}/assumir`)
+      .set(auth(recepcao));
+    assert.equal(assumed.status, 200);
+    const repeatedAssumption = await request(app)
+      .patch(`/api/emergencias/${created.body.id}/assumir`)
+      .set(auth(recepcao));
+    assert.equal(repeatedAssumption.status, 409);
   });
 });
 
